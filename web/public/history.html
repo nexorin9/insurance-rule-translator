@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>浏览历史 - 医保规则翻译</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <div class="container">
+      <button class="btn btn-secondary btn-small" onclick="window.location.href='index.html'">← 返回</button>
+      <h1>📜 浏览历史</h1>
+      <div class="header-actions">
+        <button class="btn btn-secondary btn-small" onclick="window.location.href='index_en.html'">🌐 English</button>
+        <button class="btn btn-secondary btn-small" id="clearHistoryBtn" onclick="clearHistory()">清空历史</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="results-section">
+      <div class="results-header">
+        <h2>最近浏览的规则</h2>
+        <span class="results-count" id="historyCount"></span>
+      </div>
+
+      <div id="historyContainer">
+        <div class="empty-state">
+          <div class="empty-state-icon">📜</div>
+          <p>暂无浏览历史</p>
+          <p style="font-size: 14px; margin-top: 10px; color: #999;">
+            <a href="index.html" style="color: #0066CC;">去搜索规则 →</a>
+          </p>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const API_BASE = 'http://localhost:8000';
+    const HISTORY_KEY = 'insurance_rule_history';
+    const MAX_HISTORY = 20;
+
+    // 页面加载完成后显示历史
+    document.addEventListener('DOMContentLoaded', loadHistory);
+
+    function getHistory() {
+      const data = localStorage.getItem(HISTORY_KEY);
+      return data ? JSON.parse(data) : [];
+    }
+
+    function clearHistory() {
+      if (confirm('确定要清空所有浏览历史吗？')) {
+        localStorage.removeItem(HISTORY_KEY);
+        loadHistory();
+      }
+    }
+
+    function loadHistory() {
+      const history = getHistory();
+      const container = document.getElementById('historyContainer');
+      const countSpan = document.getElementById('historyCount');
+      const clearBtn = document.getElementById('clearHistoryBtn');
+
+      countSpan.textContent = `共 ${history.length} 条`;
+      clearBtn.style.display = history.length > 0 ? 'inline-flex' : 'none';
+
+      if (history.length === 0) {
+        container.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-icon">📜</div>
+            <p>暂无浏览历史</p>
+            <p style="font-size: 14px; margin-top: 10px; color: #999;">
+              <a href="index.html" style="color: #0066CC;">去搜索规则 →</a>
+            </p>
+          </div>
+        `;
+        return;
+      }
+
+      let html = '<div class="results-list">';
+      history.forEach((item, index) => {
+        const viewedDate = new Date(item.viewedAt).toLocaleString('zh-CN');
+        html += `
+          <div class="rule-card" onclick="window.location.href='rule.html?id=${escapeJs(item.code)}'">
+            <div class="rule-card-header">
+              <span class="rule-code">${escapeHtml(item.code)}</span>
+              <span class="rule-department">${escapeHtml(item.department)}</span>
+              <span class="history-time">${viewedDate}</span>
+            </div>
+            <div class="rule-name">${escapeHtml(item.name)}</div>
+            <div class="history-index">第 ${index + 1} 条</div>
+          </div>
+        `;
+      });
+      html += '</div>';
+      container.innerHTML = html;
+    }
+
+    // HTML转义
+    function escapeHtml(text) {
+      if (!text) return '';
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+
+    // JS字符串转义
+    function escapeJs(text) {
+      if (!text) return '';
+      return text
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/"/g, '\\"')
+        .replace(/\n/g, '\\n')
+        .replace(/\r/g, '\\r');
+    }
+  </script>
+
+  <style>
+    .history-time {
+      font-size: 12px;
+      color: #999;
+      margin-left: auto;
+    }
+
+    .history-index {
+      font-size: 12px;
+      color: #999;
+      margin-top: 5px;
+    }
+
+    .results-header {
+      display: flex;
+      gap: 15px;
+      align-items: center;
+    }
+
+    #clearHistoryBtn {
+      margin-left: auto;
+    }
+  </style>
+</body>
+</html>

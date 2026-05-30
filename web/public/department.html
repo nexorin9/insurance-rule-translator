@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>科室规则 - 医保规则翻译</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <div class="container">
+      <button class="btn btn-secondary btn-small" onclick="window.location.href='index.html'">← 返回</button>
+      <h1>科室规则浏览</h1>
+      <div class="header-actions">
+        <button class="btn btn-secondary btn-small" onclick="window.location.href='index_en.html'">🌐 English</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="search-section">
+      <form class="search-form" id="deptForm">
+        <div class="search-group">
+          <label for="departmentSelect">选择科室</label>
+          <select id="departmentSelect">
+            <option value="">请选择科室...</option>
+          </select>
+        </div>
+        <button type="submit" class="btn" id="loadBtn">加载规则</button>
+      </form>
+    </section>
+
+    <section class="results-section">
+      <div class="results-header">
+        <h2 id="resultsTitle">规则列表</h2>
+        <span class="results-count" id="resultsCount"></span>
+      </div>
+
+      <div id="resultsContainer">
+        <div class="empty-state">
+          <div class="empty-state-icon">🏥</div>
+          <p>请选择科室查看规则</p>
+        </div>
+      </div>
+
+      <div class="pagination" id="pagination" style="display: none;">
+        <button id="prevBtn" disabled>上一页</button>
+        <span id="pageInfo"></span>
+        <button id="nextBtn" disabled>下一页</button>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const API_BASE = 'http://localhost:8000';
+    const PAGE_SIZE = 20;
+    let currentPage = 1;
+    let totalRules = 0;
+    let currentDepartment = '';
+    let allRules = [];
+
+    // 页面加载完成后获取科室列表
+    document.addEventListener('DOMContentLoaded', async () => {
+      await loadDepartments();
+      // 检查 URL 参数
+      const params = new URLSearchParams(window.location.search);
+      const dept = params.get('dept');
+      if (dept) {
+        document.getElementById('departmentSelect').value = decodeURIComponent(dept);
+        await loadDepartmentRules();
+      }
+    });
+
+    // 加载科室列表
+    async function loadDepartments() {
+      try {
+        const response = await fetch(`${API_BASE}/api/departments`);
+        if (!response.ok) throw new Error('获取科室列表失败');
+
+        const data = await response.json();
+        const departments = data.departments || [];
+
+        const select = document.getElementById('departmentSelect');
+        departments.forEach(dept => {
+          const option = document.createElement('option');
+          option.value = dept;
+          option.textContent = dept;
+          select.appendChild(option);
+        });
+      } catch (error) {
+        console.error('加载科室失败:', error);
+      }
+    }
+
+    // 科室选择表单提交
+    document.getElementById('deptForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      currentPage = 1;
+      currentDepartment = document.getElementById('departmentSelect').value;
+      if (!currentDepartment) {
+        alert('请选择科室');
+        return;
+      }
+      // 更新 URL 参数
+      const url = new URL(window.location);
+      url.searchParams.set('dept', encodeURIComponent(currentDepartment));
+      window.history.replaceState({}, '', url);
+      await loadDepartmentRules();
+    });
+
+    // 分页按钮
+    document.getElementById('prevBtn').addEventListener('click', () => {
+      if (currentPage > 1) {
+        currentPage--;
+        renderRules();
+        updatePagination();
+      }
+    });
+
+    document.getElementById('nextBtn').addEventListener('click', () => {
+      if (currentPage * PAGE_SIZE < totalRules) {
+        currentPage++;
+        renderRules();
+        updatePagination();
+      }
+    });
+
+    // 加载科室规则
+    async function loadDepartmentRules() {
+      if (!currentDepartment) return;
+
+      const container = document.getElementById('resultsContainer');
+      const loadBtn = document.getElementById('loadBtn');
+
+      loadBtn.disabled = true;
+      loadBtn.textContent = '加载中...';
+      container.innerHTML = '<div class="loading">正在加载规则...</div>';
+
+      try {
+        // 使用搜索 API 按科室过滤
+        const response = await fetch(`${API_BASE}/api/rules/search?q=&department=${encodeURIComponent(currentDepartment)}`);
+        if (!response.ok) throw new Error('获取规则失败');
+
+        const data = await response.json();
+        allRules = data.results || [];
+        totalRules = allRules.length;
+
+        document.getElementById('resultsTitle').textContent = `${currentDepartment} - 规则列表`;
+        document.getElementById('resultsCount').textContent = `共 ${totalRules} 条规则`;
+
+        renderRules();
+        updatePagination();
+
+      } catch (error) {
+        console.error('加载规则失败:', error);
+        container.innerHTML = `
+          <div class="error-state">
+            <div class="error-state-icon">❌</div>
+            <p>加载规则失败: ${error.message}</p>
+          </div>
+        `;
+      } finally {
+        loadBtn.disabled = false;
+        loadBtn.textContent = '加载规则';
+      }
+    }
+
+    // 渲染规则列表
+    function renderRules() {
+      const container = document.getElementById('resultsContainer');
+
+      if (allRules.length === 0) {
+        container.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-icon">📭</div>
+            <p>该科室暂无规则</p>
+          </div>
+        `;
+        return;
+      }
+
+      // 分页处理
+      const startIndex = (currentPage - 1) * PAGE_SIZE;
+      const endIndex = startIndex + PAGE_SIZE;
+      const pageRules = allRules.slice(startIndex, endIndex);
+
+      let html = '<div class="results-list">';
+
+      pageRules.forEach(rule => {
+        const metaItems = [];
+        if (rule.restricted_hospital_level) {
+          metaItems.push(`<span>🏥 ${rule.restricted_hospital_level}</span>`);
+        }
+        if (rule.max_days) {
+          metaItems.push(`<span>📅 限${rule.max_days}天</span>`);
+        }
+        if (rule.restricted_drug_category) {
+          metaItems.push(`<span>💊 ${rule.restricted_drug_category}</span>`);
+        }
+
+        html += `
+          <div class="rule-card" onclick="window.location.href='rule.html?id=${escapeHtml(rule.code)}'">
+            <div class="rule-card-header">
+              <span class="rule-code">${escapeHtml(rule.code)}</span>
+              <span class="rule-department">${escapeHtml(rule.department)}</span>
+            </div>
+            <div class="rule-name">${escapeHtml(rule.name)}</div>
+            <div class="rule-description">${escapeHtml(rule.description || '')}</div>
+            <div class="rule-meta">
+              ${metaItems.join('')}
+            </div>
+          </div>
+        `;
+      });
+
+      html += '</div>';
+      container.innerHTML = html;
+    }
+
+    // 更新分页控件
+    function updatePagination() {
+      const pagination = document.getElementById('pagination');
+      const totalPages = Math.ceil(totalRules / PAGE_SIZE);
+
+      if (totalPages <= 1) {
+        pagination.style.display = 'none';
+        return;
+      }
+
+      pagination.style.display = 'flex';
+
+      document.getElementById('pageInfo').textContent = `第 ${currentPage} / ${totalPages} 页`;
+      document.getElementById('prevBtn').disabled = currentPage <= 1;
+      document.getElementById('nextBtn').disabled = currentPage >= totalPages;
+    }
+
+    // HTML转义
+    function escapeHtml(text) {
+      if (!text) return '';
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+  </script>
+</body>
+</html>

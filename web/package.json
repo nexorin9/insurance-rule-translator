@@ -1,0 +1,32 @@
+{
+  "name": "insurance-rule-cli",
+  "version": "0.1.0",
+  "description": "医保规则翻译系统 CLI (Node.js)",
+  "main": "dist/index.js",
+  "bin": {
+    "insurance-rule-cli": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "cli": "ts-node src/index.ts",
+    "start:api": "cd ../.. && python -m uvicorn src.api.main:app --host 0.0.0.0 --port 8000",
+    "start:web": "cd ../.. && python -m http.server 8080 --directory web/public",
+    "cli:search": "ts-node src/index.ts search --keyword",
+    "cli:translate": "ts-node src/index.ts translate --rule-code",
+    "cli:batch": "ts-node src/index.ts batch --department",
+    "test": "echo \"No tests\" && exit 0"
+  },
+  "keywords": ["medical", "insurance", "cli"],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "chalk": "^5.6.2",
+    "commander": "^15.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.1",
+    "ts-node": "^10.9.2",
+    "typescript": "^6.0.3"
+  }
+}

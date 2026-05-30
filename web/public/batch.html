@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>批量翻译 - 医保规则翻译系统</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <div class="container">
+      <h1>🏥 医保规则翻译系统</h1>
+      <p>批量翻译医保审核规则</p>
+      <div class="header-actions">
+        <button class="btn btn-secondary btn-small" onclick="window.location.href='index_en.html'">🌐 English</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="search-section">
+      <h2 style="margin-bottom: 20px;">批量翻译</h2>
+      <form id="batchForm">
+        <div class="search-group">
+          <label for="departmentSelect">选择科室</label>
+          <select id="departmentSelect">
+            <option value="">加载中...</option>
+          </select>
+        </div>
+        <div class="search-group" style="display: flex; gap: 10px; align-items: flex-end;">
+          <button type="submit" class="btn" id="startBtn">开始批量翻译</button>
+          <button type="button" class="btn btn-secondary" id="cancelBtn" style="display: none;">取消</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="results-section" id="progressSection" style="display: none;">
+      <div class="results-header">
+        <h2>翻译进度</h2>
+        <span class="results-count" id="progressText">0 / 0</span>
+      </div>
+      <div class="progress-bar-container">
+        <div class="progress-bar" id="progressBar"></div>
+      </div>
+      <div class="progress-info" id="progressInfo"></div>
+    </section>
+
+    <section class="results-section" id="resultsSection" style="display: none;">
+      <div class="results-header">
+        <h2>翻译结果</h2>
+        <div class="flex gap-10">
+          <span class="results-count" id="resultsCount"></span>
+          <button class="btn btn-small" id="exportBtn">导出 CSV</button>
+        </div>
+      </div>
+      <div id="resultsContainer"></div>
+    </section>
+  </main>
+
+  <script>
+    const API_BASE = 'http://localhost:8000';
+    let currentBatchId = null;
+    let pollingInterval = null;
+    let batchResults = [];
+
+    // 页面加载完成后获取科室列表
+    document.addEventListener('DOMContentLoaded', async () => {
+      await loadDepartments();
+    });
+
+    // 加载科室列表
+    async function loadDepartments() {
+      try {
+        const response = await fetch(`${API_BASE}/api/departments`);
+        if (!response.ok) throw new Error('获取科室列表失败');
+
+        const data = await response.json();
+        const departments = data.departments || [];
+
+        const select = document.getElementById('departmentSelect');
+        select.innerHTML = '<option value="">全部科室</option>';
+        departments.forEach(dept => {
+          const option = document.createElement('option');
+          option.value = dept;
+          option.textContent = dept;
+          select.appendChild(option);
+        });
+      } catch (error) {
+        console.error('加载科室失败:', error);
+        document.getElementById('departmentSelect').innerHTML = '<option value="">加载失败</option>';
+      }
+    }
+
+    // 表单提交
+    document.getElementById('batchForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const department = document.getElementById('departmentSelect').value;
+      if (!department) {
+        alert('请选择科室');
+        return;
+      }
+      await startBatchTranslate(department);
+    });
+
+    // 开始批量翻译
+    async function startBatchTranslate(department) {
+      const startBtn = document.getElementById('startBtn');
+      const cancelBtn = document.getElementById('cancelBtn');
+      const progressSection = document.getElementById('progressSection');
+      const resultsSection = document.getElementById('resultsSection');
+
+      startBtn.disabled = true;
+      startBtn.textContent = '翻译中...';
+      cancelBtn.style.display = 'inline-flex';
+      progressSection.style.display = 'block';
+      resultsSection.style.display = 'none';
+
+      try {
+        const response = await fetch(`${API_BASE}/api/rules/batch-translate`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ department })
+        });
+
+        if (!response.ok) throw new Error('批量翻译请求失败');
+
+        const data = await response.json();
+        currentBatchId = data.batch_id || data.id;
+
+        // 更新总条数
+        document.getElementById('progressText').textContent = `0 / ${data.total || 0}`;
+        document.getElementById('progressBar').style.width = '0%';
+
+        // 开始轮询进度
+        startPolling(currentBatchId);
+
+      } catch (error) {
+        console.error('批量翻译失败:', error);
+        alert('批量翻译失败，请检查后端服务是否启动');
+        startBtn.disabled = false;
+        startBtn.textContent = '开始批量翻译';
+        cancelBtn.style.display = 'none';
+        progressSection.style.display = 'none';
+      }
+    }
+
+    // 轮询进度
+    function startPolling(batchId) {
+      pollingInterval = setInterval(async () => {
+        try {
+          const response = await fetch(`${API_BASE}/api/rules/batch-translate/${batchId}/status`);
+          if (!response.ok) throw new Error('获取进度失败');
+
+          const data = await response.json();
+          updateProgress(data);
+        } catch (error) {
+          console.error('轮询进度失败:', error);
+        }
+      }, 1000);
+    }
+
+    // 更新进度显示
+    function updateProgress(data) {
+      const completed = data.completed || 0;
+      const total = data.total || 0;
+      const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+      const status = data.status || 'processing';
+
+      document.getElementById('progressText').textContent = `${completed} / ${total}`;
+      document.getElementById('progressBar').style.width = `${percent}%`;
+      document.getElementById('progressInfo').textContent = getStatusText(status);
+
+      if (status === 'completed') {
+        stopPolling();
+        batchResults = data.results || [];
+        showResults(batchResults);
+        onBatchComplete();
+      } else if (status === 'failed') {
+        stopPolling();
+        document.getElementById('progressInfo').textContent = '翻译失败';
+        onBatchComplete();
+      }
+    }
+
+    // 获取状态文本
+    function getStatusText(status) {
+      const statusMap = {
+        'pending': '等待中',
+        'processing': '翻译中...',
+        'completed': '翻译完成',
+        'failed': '翻译失败'
+      };
+      return statusMap[status] || status;
+    }
+
+    // 停止轮询
+    function stopPolling() {
+      if (pollingInterval) {
+        clearInterval(pollingInterval);
+        pollingInterval = null;
+      }
+    }
+
+    // 显示结果
+    function showResults(results) {
+      const resultsSection = document.getElementById('resultsSection');
+      const resultsContainer = document.getElementById('resultsContainer');
+      const resultsCount = document.getElementById('resultsCount');
+      const startBtn = document.getElementById('startBtn');
+      const cancelBtn = document.getElementById('cancelBtn');
+
+      resultsSection.style.display = 'block';
+      startBtn.disabled = false;
+      startBtn.textContent = '开始批量翻译';
+      cancelBtn.style.display = 'none';
+
+      resultsCount.textContent = `共 ${results.length} 条规则`;
+
+      if (results.length === 0) {
+        resultsContainer.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-icon">📭</div>
+            <p>没有找到需要翻译的规则</p>
+          </div>
+        `;
+        return;
+      }
+
+      let html = '<div class="results-list">';
+      results.forEach(item => {
+        const rule = item.rule || {};
+        const translation = item.translation || {};
+        html += `
+          <div class="rule-card">
+            <div class="rule-card-header">
+              <span class="rule-code">${escapeHtml(rule.code || '')}</span>
+              <span class="rule-department">${escapeHtml(rule.department || '')}</span>
+            </div>
+            <div class="rule-name">${escapeHtml(rule.name || '')}</div>
+            <div class="rule-description">${escapeHtml(rule.description || '')}</div>
+            ${translation.suggestion ? `
+              <div class="advice-card" style="margin-top: 15px;">
+                <div class="advice-label">💡 操作建议</div>
+                <div class="advice-text">${escapeHtml(translation.suggestion)}</div>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      });
+      html += '</div>';
+      resultsContainer.innerHTML = html;
+    }
+
+    // 批量完成后的处理
+    function onBatchComplete() {
+      const cancelBtn = document.getElementById('cancelBtn');
+      cancelBtn.style.display = 'none';
+    }
+
+    // 取消按钮
+    document.getElementById('cancelBtn').addEventListener('click', () => {
+      stopPolling();
+      document.getElementById('startBtn').disabled = false;
+      document.getElementById('startBtn').textContent = '开始批量翻译';
+      document.getElementById('cancelBtn').style.display = 'none';
+      document.getElementById('progressSection').style.display = 'none';
+    });
+
+    // 导出CSV
+    document.getElementById('exportBtn').addEventListener('click', () => {
+      exportToCSV(batchResults);
+    });
+
+    // 导出CSV函数
+    function exportToCSV(results) {
+      if (!results || results.length === 0) {
+        alert('没有可导出的数据');
+        return;
+      }
+
+      const headers = ['规则编码', '规则名称', '科室', '描述', '操作建议', '如果这样做会怎样', '校验状态'];
+      const rows = results.map(item => {
+        const rule = item.rule || {};
+        const translation = item.translation || {};
+        return [
+          rule.code || '',
+          rule.name || '',
+          rule.department || '',
+          (rule.description || '').replace(/,/g, '，'),
+          (translation.suggestion || '').replace(/,/g, '，'),
+          (translation.whatif || '').replace(/,/g, '，'),
+          item.validation_status || 'pass'
+        ];
+      });
+
+      let csvContent = headers.join(',') + '\n';
+      rows.forEach(row => {
+        csvContent += row.map(cell => `"${cell}"`).join(',') + '\n';
+      });
+
+      // 添加BOM以支持Excel打开中文
+      const bom = '\uFEFF';
+      csvContent = bom + csvContent;
+
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `批量翻译结果_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    }
+
+    // HTML转义
+    function escapeHtml(text) {
+      if (!text) return '';
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+  </script>
+
+  <style>
+    .progress-bar-container {
+      width: 100%;
+      height: 24px;
+      background: #f0f2f5;
+      border-radius: 12px;
+      overflow: hidden;
+      margin: 15px 0;
+    }
+
+    .progress-bar {
+      height: 100%;
+      background: linear-gradient(90deg, #0066CC 0%, #52c41a 100%);
+      border-radius: 12px;
+      transition: width 0.3s ease;
+      width: 0%;
+    }
+
+    .progress-info {
+      text-align: center;
+      color: #666;
+      font-size: 14px;
+    }
+
+    .results-list {
+      display: grid;
+      gap: 15px;
+    }
+  </style>
+</body>
+</html>

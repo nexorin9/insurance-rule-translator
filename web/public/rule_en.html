@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rule Details - Medical Insurance Rule Translation</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <div class="container">
+      <button class="btn btn-secondary btn-small" onclick="window.location.href='index_en.html'">← Back</button>
+      <h1>Rule Details</h1>
+      <div class="header-actions">
+        <button class="btn btn-secondary btn-small" id="favBtn" onclick="toggleFavorite()">☆ Favorite</button>
+        <button class="btn btn-secondary btn-small" onclick="window.location.href='favorites.html'">❤️ My Favorites</button>
+        <button class="btn btn-secondary btn-small" onclick="window.location.href='history.html'">📜 History</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="content">
+      <div class="loading">Loading rule details...</div>
+    </div>
+  </main>
+
+  <script>
+    const API_BASE = 'http://localhost:8000';
+
+    function getRuleCodeFromUrl() {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('id');
+    }
+
+    async function loadRuleDetail() {
+      const code = getRuleCodeFromUrl();
+      if (!code) {
+        showError('Missing rule code parameter');
+        return;
+      }
+
+      const content = document.getElementById('content');
+      content.innerHTML = '<div class="loading">Loading rule details...</div>';
+
+      try {
+        const [ruleResponse, translationResponse] = await Promise.all([
+          fetch(`${API_BASE}/api/rules/${code}`),
+          fetch(`${API_BASE}/api/rules/${code}/translation?language=en`)
+        ]);
+
+        if (!ruleResponse.ok) {
+          throw new Error(`Rule not found: ${code}`);
+        }
+
+        const rule = await ruleResponse.json();
+        let translation = null;
+
+        if (translationResponse.ok) {
+          translation = await translationResponse.json();
+        }
+
+        renderRuleDetail(rule, translation);
+        addToHistory(rule);
+
+      } catch (error) {
+        console.error('Load failed:', error);
+        showError(error.message || 'Failed to load rule details');
+      }
+    }
+
+    function renderRuleDetail(rule, translation) {
+      const content = document.getElementById('content');
+
+      const restrictedLevel = rule.restricted_hospital_level
+        ? `<span class="rule-meta-item">🏥 ${escapeHtml(rule.restricted_hospital_level)}</span>`
+        : '';
+      const maxDays = rule.max_days
+        ? `<span class="rule-meta-item">📅 Max ${rule.max_days} days</span>`
+        : '';
+      const drugCategory = rule.restricted_drug_category
+        ? `<span class="rule-meta-item">💊 ${escapeHtml(rule.restricted_drug_category)}</span>`
+        : '';
+      const applicableDiagnosis = rule.applicable_diagnosis && rule.applicable_diagnosis.length > 0
+        ? `<span class="rule-meta-item">📋 Indications: ${rule.applicable_diagnosis.join(', ')}</span>`
+        : '';
+
+      let translationHtml = '';
+      let compareBtnHtml = `<button class="btn btn-secondary" id="compareBtn" onclick="openCompareModal()">🔍 Compare Rules</button>`;
+
+      if (translation) {
+        translationHtml = `
+          <div class="translation-section">
+            <h2 class="section-title">Translation Result</h2>
+
+            <div class="advice-card">
+              <div class="advice-label">💡 Actionable Advice</div>
+              <div class="advice-text">${escapeHtml(translation.operation_advice)}</div>
+            </div>
+
+            <div class="whatif-card">
+              <div class="whatif-label">⚠️ What Happens If I Do This</div>
+              <div class="whatif-text">${escapeHtml(translation.what_if_explanation)}</div>
+            </div>
+
+            <div class="copy-section">
+              <button class="btn btn-primary" onclick="copyTranslation('${escapeJs(translation.operation_advice)}')">
+                📋 Copy Advice
+              </button>
+              <button class="btn btn-secondary" onclick="copyTranslation('${escapeJs(translation.what_if_explanation)}')">
+                ⚠️ Copy "What If" Explanation
+              </button>
+              <button class="btn btn-secondary" onclick="copyAll('${escapeJs(code)}', '${escapeJs(rule.name)}', '${escapeJs(translation.operation_advice)}', '${escapeJs(translation.what_if_explanation)}')">
+                📄 Copy All
+              </button>
+              ${compareBtnHtml}
+            </div>
+            <div class="copy-feedback" id="copyFeedback">✓ Copied to clipboard</div>
+          </div>
+        `;
+      } else {
+        translationHtml = `
+          <div class="translation-section">
+            <h2 class="section-title">Translation Result</h2>
+            <p style="color: #999;">Translation failed to load. Please try again later.</p>
+            ${compareBtnHtml}
+          </div>
+        `;
+      }
+
+      content.innerHTML = `
+        <div class="card">
+          <div class="rule-header">
+            <span class="rule-code">${escapeHtml(rule.code)}</span>
+            <span class="rule-department">${escapeHtml(rule.department)}</span>
+          </div>
+
+          <h2 class="card-title">${escapeHtml(rule.name)}</h2>
+
+          <div class="rule-meta">
+            ${restrictedLevel}
+            ${maxDays}
+            ${drugCategory}
+            ${applicableDiagnosis}
+          </div>
+
+          <div class="rule-description-block">${escapeHtml(rule.description || 'No detailed description')}</div>
+
+          ${translationHtml}
+
+          <div class="rating-section">
+            <h3 class="section-title">Translation Quality Rating</h3>
+            <p class="rating-desc">Was this translation helpful to you? Please rate and leave feedback to help us improve.</p>
+
+            <div class="star-rating">
+              <span class="star" data-rating="1">★</span>
+              <span class="star" data-rating="2">★</span>
+              <span class="star" data-rating="3">★</span>
+              <span class="star" data-rating="4">★</span>
+              <span class="star" data-rating="5">★</span>
+              <span class="rating-value" id="ratingValue">0 points</span>
+            </div>
+
+            <div class="rating-comment">
+              <label for="commentInput">Comment (optional):</label>
+              <textarea id="commentInput" rows="3" placeholder="Please leave your feedback..."></textarea>
+            </div>
+
+            <button class="btn btn-primary" id="submitRating" onclick="submitRating()">Submit Rating</button>
+            <div class="rating-feedback" id="ratingFeedback"></div>
+          </div>
+
+          ${rule.remarks ? `
+            <div class="original-section">
+              <div class="original-title">📝 Remarks</div>
+              <div class="original-text">${escapeHtml(rule.remarks)}</div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function showError(message) {
+      const content = document.getElementById('content');
+      content.innerHTML = `
+        <div class="error-state">
+          <div class="error-state-icon">❌</div>
+          <p>${escapeHtml(message)}</p>
+          <p style="font-size: 14px; margin-top: 15px; color: #999;">
+            <a href="index_en.html" style="color: #0066CC;">← Back to search</a>
+          </p>
+        </div>
+      `;
+    }
+
+    function escapeHtml(text) {
+      if (!text) return '';
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+
+    function escapeJs(text) {
+      if (!text) return '';
+      return text
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/"/g, '\\"')
+        .replace(/\n/g, '\\n')
+        .replace(/\r/g, '\\r');
+    }
+
+    async function copyTranslation(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        showCopyFeedback();
+      } catch (error) {
+        console.error('Copy failed:', error);
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+        showCopyFeedback();
+      }
+    }
+
+    async function copyAll(code, name, advice, whatIf) {
+      const fullText = `【${code}】${name}\n\n【Actionable Advice】\n${advice}\n\n【What Happens If I Do This】\n${whatIf}`;
+      try {
+        await navigator.clipboard.writeText(fullText);
+        showCopyFeedback();
+      } catch (error) {
+        console.error('Copy failed:', error);
+      }
+    }
+
+    function showCopyFeedback() {
+      const feedback = document.getElementById('copyFeedback');
+      feedback.classList.add('show');
+      setTimeout(() => {
+        feedback.classList.remove('show');
+      }, 2000);
+    }
+
+    const FAVORITES_KEY = 'insurance_rule_favorites';
+
+    function getFavorites() {
+      const data = localStorage.getItem(FAVORITES_KEY);
+      return data ? JSON.parse(data) : [];
+    }
+
+    function saveFavorites(favorites) {
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites));
+    }
+
+    function isFavorited(code) {
+      const favorites = getFavorites();
+      return favorites.some(f => f.code === code);
+    }
+
+    function toggleFavorite() {
+      const code = getRuleCodeFromUrl();
+      if (!code) return;
+
+      const favorites = getFavorites();
+      const ruleName = document.querySelector('.card-title')?.textContent || code;
+      const ruleDept = document.querySelector('.rule-department')?.textContent || '';
+
+      if (isFavorited(code)) {
+        const newFavorites = favorites.filter(f => f.code !== code);
+        saveFavorites(newFavorites);
+        updateFavButton(false);
+      } else {
+        favorites.unshift({
+          code: code,
+          name: ruleName,
+          department: ruleDept,
+          addedAt: new Date().toISOString()
+        });
+        saveFavorites(favorites);
+        updateFavButton(true);
+      }
+    }
+
+    function updateFavButton(isFavorited) {
+      const btn = document.getElementById('favBtn');
+      if (btn) {
+        btn.textContent = isFavorited ? '★ Favorited' : '☆ Favorite';
+        btn.className = isFavorited ? 'btn btn-primary btn-small' : 'btn btn-secondary btn-small';
+      }
+    }
+
+    const HISTORY_KEY = 'insurance_rule_history';
+    const MAX_HISTORY = 20;
+
+    function getHistory() {
+      const data = localStorage.getItem(HISTORY_KEY);
+      return data ? JSON.parse(data) : [];
+    }
+
+    function saveHistory(history) {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+    }
+
+    function addToHistory(rule) {
+      const history = getHistory();
+      const newHistory = history.filter(h => h.code !== rule.code);
+      newHistory.unshift({
+        code: rule.code,
+        name: rule.name,
+        department: rule.department,
+        viewedAt: new Date().toISOString()
+      });
+      if (newHistory.length > MAX_HISTORY) {
+        newHistory.splice(MAX_HISTORY);
+      }
+      saveHistory(newHistory);
+    }
+
+    let currentRating = 0;
+
+    function initStarRating() {
+      const stars = document.querySelectorAll('.star-rating .star');
+      stars.forEach(star => {
+        star.addEventListener('click', () => {
+          currentRating = parseInt(star.dataset.rating);
+          updateStarDisplay(currentRating);
+          document.getElementById('ratingValue').textContent = currentRating + ' points';
+        });
+        star.addEventListener('mouseover', () => {
+          const rating = parseInt(star.dataset.rating);
+          highlightStars(rating);
+        });
+        star.addEventListener('mouseout', () => {
+          highlightStars(currentRating);
+        });
+      });
+    }
+
+    function highlightStars(rating) {
+      const stars = document.querySelectorAll('.star-rating .star');
+      stars.forEach((star, index) => {
+        star.classList.toggle('active', index < rating);
+      });
+    }
+
+    function updateStarDisplay(rating) {
+      highlightStars(rating);
+    }
+
+    async function submitRating() {
+      if (currentRating === 0) {
+        showRatingFeedback('Please select a rating first', false);
+        return;
+      }
+
+      const comment = document.getElementById('commentInput')?.value || '';
+      const code = getRuleCodeFromUrl();
+      const ruleName = document.querySelector('.card-title')?.textContent || code;
+
+      const feedback = {
+        rule_code: code,
+        rule_name: ruleName,
+        rating: currentRating,
+        comment: comment,
+        timestamp: new Date().toISOString()
+      };
+
+      try {
+        const response = await fetch(`${API_BASE}/api/feedback`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(feedback)
+        });
+
+        if (response.ok) {
+          showRatingFeedback('Thank you for your rating!', true);
+        } else {
+          throw new Error('Server returned error');
+        }
+      } catch (error) {
+        console.warn('Cannot save to server, saving locally:', error);
+        saveFeedbackLocally(feedback);
+        showRatingFeedback('Saved locally (server unavailable)', true);
+      }
+
+      document.getElementById('submitRating').disabled = true;
+      document.getElementById('submitRating').textContent = 'Submitted';
+    }
+
+    function saveFeedbackLocally(feedback) {
+      const data = localStorage.getItem('insurance_rule_feedback');
+      const feedbacks = data ? JSON.parse(data) : [];
+      feedbacks.unshift(feedback);
+      localStorage.setItem('insurance_rule_feedback', JSON.stringify(feedbacks));
+    }
+
+    function showRatingFeedback(message, success) {
+      const feedback = document.getElementById('ratingFeedback');
+      if (feedback) {
+        feedback.textContent = message;
+        feedback.className = 'rating-feedback ' + (success ? 'success' : 'error');
+        feedback.classList.add('show');
+        setTimeout(() => {
+          feedback.classList.remove('show');
+        }, 3000);
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      await loadRuleDetail();
+      const code = getRuleCodeFromUrl();
+      if (code) {
+        updateFavButton(isFavorited(code));
+      }
+      initStarRating();
+    });
+
+    const COMPARE_KEY = 'insurance_rule_compare_list';
+
+    function getCompareList() {
+      const data = localStorage.getItem(COMPARE_KEY);
+      return data ? JSON.parse(data) : [];
+    }
+
+    function saveCompareList(list) {
+      localStorage.setItem(COMPARE_KEY, JSON.stringify(list));
+    }
+
+    function openCompareModal() {
+      const currentCode = getRuleCodeFromUrl();
+      const compareList = getCompareList().filter(item => item.code !== currentCode);
+
+      const modal = document.createElement('div');
+      modal.id = 'compareModal';
+      modal.className = 'compare-modal';
+      modal.innerHTML = `
+        <div class="compare-modal-content">
+          <div class="compare-modal-header">
+            <h3>Select Rules to Compare</h3>
+            <button class="compare-modal-close" onclick="closeCompareModal()">×</button>
+          </div>
+          <div class="compare-modal-search">
+            <input type="text" id="compareSearchInput" placeholder="Enter keywords to search rules..." oninput="searchCompareRules()">
+          </div>
+          <div class="compare-modal-results" id="compareResults">
+            <div class="compare-loading">Loading...</div>
+          </div>
+          ${compareList.length > 0 ? `
+          <div class="compare-selected-section">
+            <h4>Selected Rules (${compareList.length})</h4>
+            <div class="compare-selected-list">
+              ${compareList.map(item => `
+                <div class="compare-selected-item" data-code="${escapeHtml(item.code)}">
+                  <span>${escapeHtml(item.code)} - ${escapeHtml(item.name)}</span>
+                  <button onclick="removeFromCompare('${escapeJs(item.code)}')">×</button>
+                </div>
+              `).join('')}
+            </div>
+            <button class="btn btn-primary" onclick="executeCompare()">Start Compare</button>
+          </div>
+          ` : ''}
+        </div>
+      `;
+      document.body.appendChild(modal);
+
+      searchCompareRules();
+    }
+
+    function closeCompareModal() {
+      const modal = document.getElementById('compareModal');
+      if (modal) {
+        modal.remove();
+      }
+    }
+
+    async function searchCompareRules() {
+      const input = document.getElementById('compareSearchInput');
+      const keyword = input ? input.value.trim() : '';
+      const resultsDiv = document.getElementById('compareResults');
+      const currentCode = getRuleCodeFromUrl();
+      const compareList = getCompareList();
+
+      try {
+        let url = `${API_BASE}/api/rules/search?q=${encodeURIComponent(keyword)}`;
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('Search failed');
+
+        const data = await response.json();
+        const rules = (data.results || []).filter(r => r.code !== currentCode).slice(0, 20);
+
+        if (rules.length === 0) {
+          resultsDiv.innerHTML = '<div class="compare-empty">No rules found to compare</div>';
+          return;
+        }
+
+        let html = '<div class="compare-rules-list">';
+        rules.forEach(rule => {
+          const isSelected = compareList.some(item => item.code === rule.code);
+          const isCurrent = rule.code === currentCode;
+          html += `
+            <div class="compare-rule-item ${isSelected ? 'selected' : ''}" onclick="${!isCurrent ? `toggleCompareRule('${rule.code}', '${escapeJs(rule.name)}')` : ''}">
+              <div class="compare-rule-info">
+                <span class="compare-rule-code">${escapeHtml(rule.code)}</span>
+                <span class="compare-rule-name">${escapeHtml(rule.name)}</span>
+                <span class="compare-rule-dept">${escapeHtml(rule.department)}</span>
+              </div>
+              ${isCurrent ? '<span class="compare-current-tag">Current</span>' : ''}
+              ${isSelected ? '<span class="compare-selected-tag">✓ Selected</span>' : ''}
+            </div>
+          `;
+        });
+        html += '</div>';
+        resultsDiv.innerHTML = html;
+
+      } catch (error) {
+        resultsDiv.innerHTML = '<div class="compare-error">Load failed: ' + escapeHtml(error.message) + '</div>';
+      }
+    }
+
+    function toggleCompareRule(code, name) {
+      let compareList = getCompareList();
+      const currentCode = getRuleCodeFromUrl();
+
+      if (code === currentCode) return;
+
+      if (compareList.some(item => item.code === code)) {
+        compareList = compareList.filter(item => item.code !== code);
+      } else {
+        if (compareList.length >= 5) {
+          alert('Maximum 5 rules can be selected for comparison');
+          return;
+        }
+        compareList.push({ code, name });
+      }
+
+      saveCompareList(compareList);
+      searchCompareRules();
+
+      const selectedSection = document.querySelector('.compare-selected-section');
+      if (selectedSection) {
+        const currentCode2 = getRuleCodeFromUrl();
+        const compareListFiltered = compareList.filter(item => item.code !== currentCode2);
+        selectedSection.innerHTML = `
+          <h4>Selected Rules (${compareListFiltered.length})</h4>
+          <div class="compare-selected-list">
+            ${compareListFiltered.map(item => `
+              <div class="compare-selected-item" data-code="${escapeHtml(item.code)}">
+                <span>${escapeHtml(item.code)} - ${escapeHtml(item.name)}</span>
+                <button onclick="removeFromCompare('${escapeJs(item.code)}')">×</button>
+              </div>
+            `).join('')}
+          </div>
+          <button class="btn btn-primary" onclick="executeCompare()">Start Compare</button>
+        `;
+      }
+    }
+
+    function removeFromCompare(code) {
+      let compareList = getCompareList();
+      compareList = compareList.filter(item => item.code !== code);
+      saveCompareList(compareList);
+      searchCompareRules();
+
+      const selectedSection = document.querySelector('.compare-selected-section');
+      if (selectedSection) {
+        const currentCode = getRuleCodeFromUrl();
+        const compareListFiltered = compareList.filter(item => item.code !== currentCode);
+        if (compareListFiltered.length === 0) {
+          selectedSection.remove();
+        } else {
+          selectedSection.innerHTML = `
+            <h4>Selected Rules (${compareListFiltered.length})</h4>
+            <div class="compare-selected-list">
+              ${compareListFiltered.map(item => `
+                <div class="compare-selected-item" data-code="${escapeHtml(item.code)}">
+                  <span>${escapeHtml(item.code)} - ${escapeHtml(item.name)}</span>
+                  <button onclick="removeFromCompare('${escapeJs(item.code)}')">×</button>
+                </div>
+              `).join('')}
+            </div>
+            <button class="btn btn-primary" onclick="executeCompare()">Start Compare</button>
+          `;
+        }
+      }
+    }
+
+    async function executeCompare() {
+      const compareList = getCompareList().filter(item => item.code !== getRuleCodeFromUrl());
+      if (compareList.length === 0) {
+        alert('Please select rules to compare first');
+        return;
+      }
+
+      const currentCode = getRuleCodeFromUrl();
+      let currentRule, currentTranslation;
+      try {
+        const ruleResponse = await fetch(`${API_BASE}/api/rules/${currentCode}`);
+        if (ruleResponse.ok) {
+          currentRule = await ruleResponse.json();
+        }
+        const transResponse = await fetch(`${API_BASE}/api/rules/${currentCode}/translation?language=en`);
+        if (transResponse.ok) {
+          currentTranslation = await transResponse.json();
+        }
+      } catch (e) {}
+
+      const compareResults = [];
+      for (const item of compareList) {
+        try {
+          const transResponse = await fetch(`${API_BASE}/api/rules/${item.code}/translation?language=en`);
+          if (transResponse.ok) {
+            const translation = await transResponse.json();
+            compareResults.push({
+              code: item.code,
+              name: item.name,
+              translation: translation
+            });
+          }
+        } catch (e) {}
+      }
+
+      const compareWindow = window.open('', '_blank');
+      const currentAdvice = currentTranslation ? currentTranslation.operation_advice : 'N/A';
+      const currentWhatIf = currentTranslation ? currentTranslation.what_if_explanation : 'N/A';
+
+      let html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Rule Comparison View</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f7fa; padding: 20px; }
+    .compare-container { max-width: 1400px; margin: 0 auto; }
+    h1 { color: #333; text-align: center; margin-bottom: 30px; }
+    .compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 20px; }
+    .compare-card { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.1); }
+    .compare-card.current { border: 3px solid #0066CC; }
+    .compare-card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; padding-bottom: 10px; border-bottom: 2px solid #f0f2f5; }
+    .compare-card-title { font-size: 16px; font-weight: 600; color: #333; }
+    .compare-card.current .compare-card-title { color: #0066CC; }
+    .compare-tag { background: #0066CC; color: white; padding: 4px 10px; border-radius: 4px; font-size: 12px; }
+    .compare-section { margin-bottom: 20px; }
+    .compare-label { font-size: 14px; font-weight: 600; color: #666; margin-bottom: 8px; }
+    .compare-advice { background: #f0f9e8; border-left: 4px solid #52c41a; padding: 15px; border-radius: 0 8px 8px 0; font-size: 14px; line-height: 1.7; }
+    .compare-whatif { background: #fffbe6; border-left: 4px solid #faad14; padding: 15px; border-radius: 0 8px 8px 0; font-size: 14px; line-height: 1.7; }
+    .highlight { background: #fff3c4; padding: 2px 4px; border-radius: 3px; }
+  </style>
+</head>
+<body>
+  <div class="compare-container">
+    <h1>Rule Translation Comparison View</h1>
+    <div class="compare-grid">
+      <div class="compare-card current">
+        <div class="compare-card-header">
+          <span class="compare-card-title">${escapeHtml(currentCode)} - ${currentRule ? escapeHtml(currentRule.name) : ''}</span>
+          <span class="compare-tag">Current Rule</span>
+        </div>
+        <div class="compare-section">
+          <div class="compare-label">💡 Actionable Advice</div>
+          <div class="compare-advice">${escapeHtml(currentAdvice)}</div>
+        </div>
+        <div class="compare-section">
+          <div class="compare-label">⚠️ What Happens If I Do This</div>
+          <div class="compare-whatif">${escapeHtml(currentWhatIf)}</div>
+        </div>
+      </div>
+`;
+
+      compareResults.forEach(result => {
+        html += `
+      <div class="compare-card">
+        <div class="compare-card-header">
+          <span class="compare-card-title">${escapeHtml(result.code)} - ${escapeHtml(result.name)}</span>
+        </div>
+        <div class="compare-section">
+          <div class="compare-label">💡 Actionable Advice</div>
+          <div class="compare-advice">${escapeHtml(result.translation.operation_advice)}</div>
+        </div>
+        <div class="compare-section">
+          <div class="compare-label">⚠️ What Happens If I Do This</div>
+          <div class="compare-whatif">${escapeHtml(result.translation.what_if_explanation)}</div>
+        </div>
+      </div>
+`;
+      });
+
+      html += `
+    </div>
+  </div>
+</body>
+</html>`;
+
+      compareWindow.document.write(html);
+      compareWindow.document.close();
+
+      closeCompareModal();
+    }
+
+    document.addEventListener('click', (e) => {
+      const modal = document.getElementById('compareModal');
+      if (modal && e.target === modal) {
+        closeCompareModal();
+      }
+    });
+  </script>
+</body>
+</html>

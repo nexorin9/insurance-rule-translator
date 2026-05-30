@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>规则详情 - 医保规则翻译</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <div class="container">
+      <button class="btn btn-secondary btn-small" onclick="window.location.href='index.html'">← 返回</button>
+      <h1>规则详情</h1>
+      <div class="header-actions">
+        <button class="btn btn-secondary btn-small" onclick="window.location.href='index_en.html'">🌐 English</button>
+        <button class="btn btn-secondary btn-small" id="favBtn" onclick="toggleFavorite()">☆ 收藏</button>
+        <button class="btn btn-secondary btn-small" onclick="window.location.href='favorites.html'">❤️ 我的收藏</button>
+        <button class="btn btn-secondary btn-small" onclick="window.location.href='history.html'">📜 历史记录</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="content">
+      <div class="loading">正在加载规则详情...</div>
+    </div>
+  </main>
+
+  <script>
+    const API_BASE = 'http://localhost:8000';
+
+    // 从 URL 解析规则代码
+    function getRuleCodeFromUrl() {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('id');
+    }
+
+    // 加载规则详情和翻译
+    async function loadRuleDetail() {
+      const code = getRuleCodeFromUrl();
+      if (!code) {
+        showError('缺少规则代码参数');
+        return;
+      }
+
+      const content = document.getElementById('content');
+      content.innerHTML = '<div class="loading">正在加载规则详情...</div>';
+
+      try {
+        // 并行加载规则详情和翻译
+        const [ruleResponse, translationResponse] = await Promise.all([
+          fetch(`${API_BASE}/api/rules/${code}`),
+          fetch(`${API_BASE}/api/rules/${code}/translation`)
+        ]);
+
+        if (!ruleResponse.ok) {
+          throw new Error(`规则未找到: ${code}`);
+        }
+
+        const rule = await ruleResponse.json();
+        let translation = null;
+
+        if (translationResponse.ok) {
+          translation = await translationResponse.json();
+        }
+
+        renderRuleDetail(rule, translation);
+        // 添加到历史记录
+        addToHistory(rule);
+
+      } catch (error) {
+        console.error('加载失败:', error);
+        showError(error.message || '加载规则详情失败');
+      }
+    }
+
+    // 渲染规则详情
+    function renderRuleDetail(rule, translation) {
+      const content = document.getElementById('content');
+
+      const restrictedLevel = rule.restricted_hospital_level
+        ? `<span class="rule-meta-item">🏥 ${escapeHtml(rule.restricted_hospital_level)}</span>`
+        : '';
+      const maxDays = rule.max_days
+        ? `<span class="rule-meta-item">📅 限${rule.max_days}天</span>`
+        : '';
+      const drugCategory = rule.restricted_drug_category
+        ? `<span class="rule-meta-item">💊 ${escapeHtml(rule.restricted_drug_category)}</span>`
+        : '';
+      const applicableDiagnosis = rule.applicable_diagnosis && rule.applicable_diagnosis.length > 0
+        ? `<span class="rule-meta-item">📋 适应证: ${rule.applicable_diagnosis.join(', ')}</span>`
+        : '';
+
+      let translationHtml = '';
+      let compareBtnHtml = `<button class="btn btn-secondary" id="compareBtn" onclick="openCompareModal()">🔍 对比规则</button>`;
+
+      if (translation) {
+        translationHtml = `
+          <div class="translation-section">
+            <h2 class="section-title">翻译结果</h2>
+
+            <div class="advice-card">
+              <div class="advice-label">💡 操作建议</div>
+              <div class="advice-text">${escapeHtml(translation.operation_advice)}</div>
+            </div>
+
+            <div class="whatif-card">
+              <div class="whatif-label">⚠️ 如果这样做会怎样</div>
+              <div class="whatif-text">${escapeHtml(translation.what_if_explanation)}</div>
+            </div>
+
+            <div class="copy-section">
+              <button class="btn btn-primary" onclick="copyTranslation('${escapeJs(translation.operation_advice)}')">
+                📋 复制操作建议
+              </button>
+              <button class="btn btn-secondary" onclick="copyTranslation('${escapeJs(translation.what_if_explanation)}')">
+                ⚠️ 复制「如果这样做」
+              </button>
+              <button class="btn btn-secondary" onclick="copyAll('${escapeJs(code)}', '${escapeJs(rule.name)}', '${escapeJs(translation.operation_advice)}', '${escapeJs(translation.what_if_explanation)}')">
+                📄 复制全部
+              </button>
+              ${compareBtnHtml}
+            </div>
+            <div class="copy-feedback" id="copyFeedback">✓ 已复制到剪贴板</div>
+          </div>
+        `;
+      } else {
+        translationHtml = `
+          <div class="translation-section">
+            <h2 class="section-title">翻译结果</h2>
+            <p style="color: #999;">翻译加载失败，请稍后重试</p>
+            ${compareBtnHtml}
+          </div>
+        `;
+      }
+
+      content.innerHTML = `
+        <div class="card">
+          <div class="rule-header">
+            <span class="rule-code">${escapeHtml(rule.code)}</span>
+            <span class="rule-department">${escapeHtml(rule.department)}</span>
+          </div>
+
+          <h2 class="card-title">${escapeHtml(rule.name)}</h2>
+
+          <div class="rule-meta">
+            ${restrictedLevel}
+            ${maxDays}
+            ${drugCategory}
+            ${applicableDiagnosis}
+          </div>
+
+          <div class="rule-description-block">${escapeHtml(rule.description || '无详细描述')}</div>
+
+          ${translationHtml}
+
+          <div class="rating-section">
+            <h3 class="section-title">翻译质量评分</h3>
+            <p class="rating-desc">您觉得这条翻译结果对您有帮助吗？请评分并留言，帮助我们优化翻译质量。</p>
+
+            <div class="star-rating">
+              <span class="star" data-rating="1">★</span>
+              <span class="star" data-rating="2">★</span>
+              <span class="star" data-rating="3">★</span>
+              <span class="star" data-rating="4">★</span>
+              <span class="star" data-rating="5">★</span>
+              <span class="rating-value" id="ratingValue">0 分</span>
+            </div>
+
+            <div class="rating-comment">
+              <label for="commentInput">留言（选填）：</label>
+              <textarea id="commentInput" rows="3" placeholder="请留下您的宝贵意见..."></textarea>
+            </div>
+
+            <button class="btn btn-primary" id="submitRating" onclick="submitRating()">提交评分</button>
+            <div class="rating-feedback" id="ratingFeedback"></div>
+          </div>
+
+          ${rule.remarks ? `
+            <div class="original-section">
+              <div class="original-title">📝 备注</div>
+              <div class="original-text">${escapeHtml(rule.remarks)}</div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    // 显示错误状态
+    function showError(message) {
+      const content = document.getElementById('content');
+      content.innerHTML = `
+        <div class="error-state">
+          <div class="error-state-icon">❌</div>
+          <p>${escapeHtml(message)}</p>
+          <p style="font-size: 14px; margin-top: 15px; color: #999;">
+            <a href="index.html" style="color: #0066CC;">← 返回搜索页面</a>
+          </p>
+        </div>
+      `;
+    }
+
+    // HTML转义
+    function escapeHtml(text) {
+      if (!text) return '';
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+
+    // JS字符串转义（用于onclick属性）
+    function escapeJs(text) {
+      if (!text) return '';
+      return text
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/"/g, '\\"')
+        .replace(/\n/g, '\\n')
+        .replace(/\r/g, '\\r');
+    }
+
+    // 复制到剪贴板
+    async function copyTranslation(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        showCopyFeedback();
+      } catch (error) {
+        console.error('复制失败:', error);
+        // 降级方案
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+        showCopyFeedback();
+      }
+    }
+
+    // 复制全部（规则名称 + 操作建议 + 如果这样做）
+    async function copyAll(code, name, advice, whatIf) {
+      const fullText = `【${code}】${name}\n\n【操作建议】\n${advice}\n\n【如果这样做会怎样】\n${whatIf}`;
+      try {
+        await navigator.clipboard.writeText(fullText);
+        showCopyFeedback();
+      } catch (error) {
+        console.error('复制失败:', error);
+      }
+    }
+
+    // 显示复制反馈
+    function showCopyFeedback() {
+      const feedback = document.getElementById('copyFeedback');
+      feedback.classList.add('show');
+      setTimeout(() => {
+        feedback.classList.remove('show');
+      }, 2000);
+    }
+
+    // ========== 收藏功能 ==========
+    const FAVORITES_KEY = 'insurance_rule_favorites';
+
+    function getFavorites() {
+      const data = localStorage.getItem(FAVORITES_KEY);
+      return data ? JSON.parse(data) : [];
+    }
+
+    function saveFavorites(favorites) {
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites));
+    }
+
+    function isFavorited(code) {
+      const favorites = getFavorites();
+      return favorites.some(f => f.code === code);
+    }
+
+    function toggleFavorite() {
+      const code = getRuleCodeFromUrl();
+      if (!code) return;
+
+      const favorites = getFavorites();
+      const ruleName = document.querySelector('.card-title')?.textContent || code;
+      const ruleDept = document.querySelector('.rule-department')?.textContent || '';
+
+      if (isFavorited(code)) {
+        // 取消收藏
+        const newFavorites = favorites.filter(f => f.code !== code);
+        saveFavorites(newFavorites);
+        updateFavButton(false);
+      } else {
+        // 添加收藏
+        favorites.unshift({
+          code: code,
+          name: ruleName,
+          department: ruleDept,
+          addedAt: new Date().toISOString()
+        });
+        saveFavorites(favorites);
+        updateFavButton(true);
+      }
+    }
+
+    function updateFavButton(isFavorited) {
+      const btn = document.getElementById('favBtn');
+      if (btn) {
+        btn.textContent = isFavorited ? '★ 已收藏' : '☆ 收藏';
+        btn.className = isFavorited ? 'btn btn-primary btn-small' : 'btn btn-secondary btn-small';
+      }
+    }
+
+    // ========== 历史记录功能 ==========
+    const HISTORY_KEY = 'insurance_rule_history';
+    const MAX_HISTORY = 20;
+
+    function getHistory() {
+      const data = localStorage.getItem(HISTORY_KEY);
+      return data ? JSON.parse(data) : [];
+    }
+
+    function saveHistory(history) {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+    }
+
+    function addToHistory(rule) {
+      const history = getHistory();
+      // 移除已存在的同一条记录
+      const newHistory = history.filter(h => h.code !== rule.code);
+      // 添加到最前面
+      newHistory.unshift({
+        code: rule.code,
+        name: rule.name,
+        department: rule.department,
+        viewedAt: new Date().toISOString()
+      });
+      // 限制最多20条
+      if (newHistory.length > MAX_HISTORY) {
+        newHistory.splice(MAX_HISTORY);
+      }
+      saveHistory(newHistory);
+    }
+
+    // ========== 评分功能 ==========
+    let currentRating = 0;
+    const FEEDBACK_KEY = 'insurance_rule_feedback';
+    const FEEDBACK_FILE = `${API_BASE}/api/feedback`;
+
+    function initStarRating() {
+      const stars = document.querySelectorAll('.star-rating .star');
+      stars.forEach(star => {
+        star.addEventListener('click', () => {
+          currentRating = parseInt(star.dataset.rating);
+          updateStarDisplay(currentRating);
+          document.getElementById('ratingValue').textContent = currentRating + ' 分';
+        });
+        star.addEventListener('mouseover', () => {
+          const rating = parseInt(star.dataset.rating);
+          highlightStars(rating);
+        });
+        star.addEventListener('mouseout', () => {
+          highlightStars(currentRating);
+        });
+      });
+    }
+
+    function highlightStars(rating) {
+      const stars = document.querySelectorAll('.star-rating .star');
+      stars.forEach((star, index) => {
+        star.classList.toggle('active', index < rating);
+      });
+    }
+
+    function updateStarDisplay(rating) {
+      highlightStars(rating);
+    }
+
+    async function submitRating() {
+      if (currentRating === 0) {
+        showRatingFeedback('请先选择评分', false);
+        return;
+      }
+
+      const comment = document.getElementById('commentInput')?.value || '';
+      const code = getRuleCodeFromUrl();
+      const ruleName = document.querySelector('.card-title')?.textContent || code;
+
+      const feedback = {
+        rule_code: code,
+        rule_name: ruleName,
+        rating: currentRating,
+        comment: comment,
+        timestamp: new Date().toISOString()
+      };
+
+      try {
+        // 尝试保存到服务器
+        const response = await fetch(FEEDBACK_FILE, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(feedback)
+        });
+
+        if (response.ok) {
+          showRatingFeedback('感谢您的评分！', true);
+          saveFeedbackLocally(feedback);
+        } else {
+          throw new Error('服务器返回错误');
+        }
+      } catch (error) {
+        console.warn('无法保存到服务器，保存到本地:', error);
+        // 降级：保存到 localStorage
+        saveFeedbackLocally(feedback);
+        showRatingFeedback('已保存到本地（服务器不可用）', true);
+      }
+
+      // 禁用提交按钮
+      document.getElementById('submitRating').disabled = true;
+      document.getElementById('submitRating').textContent = '已提交';
+    }
+
+    function saveFeedbackLocally(feedback) {
+      const data = localStorage.getItem(FEEDBACK_KEY);
+      const feedbacks = data ? JSON.parse(data) : [];
+      feedbacks.unshift(feedback);
+      localStorage.setItem(FEEDBACK_KEY, JSON.stringify(feedbacks));
+    }
+
+    function showRatingFeedback(message, success) {
+      const feedback = document.getElementById('ratingFeedback');
+      if (feedback) {
+        feedback.textContent = message;
+        feedback.className = 'rating-feedback ' + (success ? 'success' : 'error');
+        feedback.classList.add('show');
+        setTimeout(() => {
+          feedback.classList.remove('show');
+        }, 3000);
+      }
+    }
+
+    // 页面加载完成后加载数据
+    document.addEventListener('DOMContentLoaded', async () => {
+      await loadRuleDetail();
+      // 更新收藏按钮状态
+      const code = getRuleCodeFromUrl();
+      if (code) {
+        updateFavButton(isFavorited(code));
+      }
+      // 初始化评分组件
+      initStarRating();
+    });
+
+    // ========== 对比功能 ==========
+    const COMPARE_KEY = 'insurance_rule_compare_list';
+
+    function getCompareList() {
+      const data = localStorage.getItem(COMPARE_KEY);
+      return data ? JSON.parse(data) : [];
+    }
+
+    function saveCompareList(list) {
+      localStorage.setItem(COMPARE_KEY, JSON.stringify(list));
+    }
+
+    function openCompareModal() {
+      const currentCode = getRuleCodeFromUrl();
+      const compareList = getCompareList().filter(item => item.code !== currentCode);
+
+      const modal = document.createElement('div');
+      modal.id = 'compareModal';
+      modal.className = 'compare-modal';
+      modal.innerHTML = `
+        <div class="compare-modal-content">
+          <div class="compare-modal-header">
+            <h3>选择规则进行对比</h3>
+            <button class="compare-modal-close" onclick="closeCompareModal()">×</button>
+          </div>
+          <div class="compare-modal-search">
+            <input type="text" id="compareSearchInput" placeholder="输入关键词搜索规则..." oninput="searchCompareRules()">
+          </div>
+          <div class="compare-modal-results" id="compareResults">
+            <div class="compare-loading">加载中...</div>
+          </div>
+          ${compareList.length > 0 ? `
+          <div class="compare-selected-section">
+            <h4>已选规则（${compareList.length}条）</h4>
+            <div class="compare-selected-list">
+              ${compareList.map(item => `
+                <div class="compare-selected-item" data-code="${escapeHtml(item.code)}">
+                  <span>${escapeHtml(item.code)} - ${escapeHtml(item.name)}</span>
+                  <button onclick="removeFromCompare('${escapeJs(item.code)}')">×</button>
+                </div>
+              `).join('')}
+            </div>
+            <button class="btn btn-primary" onclick="executeCompare()">开始对比</button>
+          </div>
+          ` : ''}
+        </div>
+      `;
+      document.body.appendChild(modal);
+
+      // 加载搜索结果
+      searchCompareRules();
+    }
+
+    function closeCompareModal() {
+      const modal = document.getElementById('compareModal');
+      if (modal) {
+        modal.remove();
+      }
+    }
+
+    async function searchCompareRules() {
+      const input = document.getElementById('compareSearchInput');
+      const keyword = input ? input.value.trim() : '';
+      const resultsDiv = document.getElementById('compareResults');
+      const currentCode = getRuleCodeFromUrl();
+      const compareList = getCompareList();
+
+      try {
+        let url = `${API_BASE}/api/rules/search?q=${encodeURIComponent(keyword)}`;
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('搜索失败');
+
+        const data = await response.json();
+        const rules = (data.results || []).filter(r => r.code !== currentCode).slice(0, 20);
+
+        if (rules.length === 0) {
+          resultsDiv.innerHTML = '<div class="compare-empty">未找到可对比的规则</div>';
+          return;
+        }
+
+        let html = '<div class="compare-rules-list">';
+        rules.forEach(rule => {
+          const isSelected = compareList.some(item => item.code === rule.code);
+          const isCurrent = rule.code === currentCode;
+          html += `
+            <div class="compare-rule-item ${isSelected ? 'selected' : ''}" onclick="${!isCurrent ? `toggleCompareRule('${rule.code}', '${escapeJs(rule.name)}')` : ''}">
+              <div class="compare-rule-info">
+                <span class="compare-rule-code">${escapeHtml(rule.code)}</span>
+                <span class="compare-rule-name">${escapeHtml(rule.name)}</span>
+                <span class="compare-rule-dept">${escapeHtml(rule.department)}</span>
+              </div>
+              ${isCurrent ? '<span class="compare-current-tag">当前</span>' : ''}
+              ${isSelected ? '<span class="compare-selected-tag">✓ 已选</span>' : ''}
+            </div>
+          `;
+        });
+        html += '</div>';
+        resultsDiv.innerHTML = html;
+
+      } catch (error) {
+        resultsDiv.innerHTML = '<div class="compare-error">加载失败: ' + escapeHtml(error.message) + '</div>';
+      }
+    }
+
+    function toggleCompareRule(code, name) {
+      let compareList = getCompareList();
+      const currentCode = getRuleCodeFromUrl();
+
+      if (code === currentCode) return;
+
+      if (compareList.some(item => item.code === code)) {
+        compareList = compareList.filter(item => item.code !== code);
+      } else {
+        if (compareList.length >= 5) {
+          alert('最多选择5条规则进行对比');
+          return;
+        }
+        compareList.push({ code, name });
+      }
+
+      saveCompareList(compareList);
+      searchCompareRules(); // 刷新列表
+
+      // 更新已选区域
+      const selectedSection = document.querySelector('.compare-selected-section');
+      if (selectedSection) {
+        const currentCode2 = getRuleCodeFromUrl();
+        const compareListFiltered = compareList.filter(item => item.code !== currentCode2);
+        selectedSection.innerHTML = `
+          <h4>已选规则（${compareListFiltered.length}条）</h4>
+          <div class="compare-selected-list">
+            ${compareListFiltered.map(item => `
+              <div class="compare-selected-item" data-code="${escapeHtml(item.code)}">
+                <span>${escapeHtml(item.code)} - ${escapeHtml(item.name)}</span>
+                <button onclick="removeFromCompare('${escapeJs(item.code)}')">×</button>
+              </div>
+            `).join('')}
+          </div>
+          <button class="btn btn-primary" onclick="executeCompare()">开始对比</button>
+        `;
+      }
+    }
+
+    function removeFromCompare(code) {
+      let compareList = getCompareList();
+      compareList = compareList.filter(item => item.code !== code);
+      saveCompareList(compareList);
+      searchCompareRules();
+
+      // 更新已选区域
+      const selectedSection = document.querySelector('.compare-selected-section');
+      if (selectedSection) {
+        const currentCode = getRuleCodeFromUrl();
+        const compareListFiltered = compareList.filter(item => item.code !== currentCode);
+        if (compareListFiltered.length === 0) {
+          selectedSection.remove();
+        } else {
+          selectedSection.innerHTML = `
+            <h4>已选规则（${compareListFiltered.length}条）</h4>
+            <div class="compare-selected-list">
+              ${compareListFiltered.map(item => `
+                <div class="compare-selected-item" data-code="${escapeHtml(item.code)}">
+                  <span>${escapeHtml(item.code)} - ${escapeHtml(item.name)}</span>
+                  <button onclick="removeFromCompare('${escapeJs(item.code)}')">×</button>
+                </div>
+              `).join('')}
+            </div>
+            <button class="btn btn-primary" onclick="executeCompare()">开始对比</button>
+          `;
+        }
+      }
+    }
+
+    async function executeCompare() {
+      const compareList = getCompareList().filter(item => item.code !== getRuleCodeFromUrl());
+      if (compareList.length === 0) {
+        alert('请先选择要对比的规则');
+        return;
+      }
+
+      // 获取当前规则和翻译
+      const currentCode = getRuleCodeFromUrl();
+      let currentRule, currentTranslation;
+      try {
+        const ruleResponse = await fetch(`${API_BASE}/api/rules/${currentCode}`);
+        if (ruleResponse.ok) {
+          currentRule = await ruleResponse.json();
+        }
+        const transResponse = await fetch(`${API_BASE}/api/rules/${currentCode}/translation`);
+        if (transResponse.ok) {
+          currentTranslation = await transResponse.json();
+        }
+      } catch (e) {}
+
+      // 获取选中规则的翻译
+      const compareResults = [];
+      for (const item of compareList) {
+        try {
+          const transResponse = await fetch(`${API_BASE}/api/rules/${item.code}/translation`);
+          if (transResponse.ok) {
+            const translation = await transResponse.json();
+            compareResults.push({
+              code: item.code,
+              name: item.name,
+              translation: translation
+            });
+          }
+        } catch (e) {}
+      }
+
+      // 打开对比视图
+      const compareWindow = window.open('', '_blank');
+      const currentAdvice = currentTranslation ? currentTranslation.operation_advice : '无';
+      const currentWhatIf = currentTranslation ? currentTranslation.what_if_explanation : '无';
+
+      let html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>规则对比视图</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f7fa; padding: 20px; }
+    .compare-container { max-width: 1400px; margin: 0 auto; }
+    h1 { color: #333; text-align: center; margin-bottom: 30px; }
+    .compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 20px; }
+    .compare-card { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.1); }
+    .compare-card.current { border: 3px solid #0066CC; }
+    .compare-card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; padding-bottom: 10px; border-bottom: 2px solid #f0f2f5; }
+    .compare-card-title { font-size: 16px; font-weight: 600; color: #333; }
+    .compare-card.current .compare-card-title { color: #0066CC; }
+    .compare-tag { background: #0066CC; color: white; padding: 4px 10px; border-radius: 4px; font-size: 12px; }
+    .compare-section { margin-bottom: 20px; }
+    .compare-label { font-size: 14px; font-weight: 600; color: #666; margin-bottom: 8px; }
+    .compare-advice { background: #f0f9e8; border-left: 4px solid #52c41a; padding: 15px; border-radius: 0 8px 8px 0; font-size: 14px; line-height: 1.7; }
+    .compare-whatif { background: #fffbe6; border-left: 4px solid #faad14; padding: 15px; border-radius: 0 8px 8px 0; font-size: 14px; line-height: 1.7; }
+    .highlight { background: #fff3c4; padding: 2px 4px; border-radius: 3px; }
+  </style>
+</head>
+<body>
+  <div class="compare-container">
+    <h1>规则翻译对比视图</h1>
+    <div class="compare-grid">
+      <div class="compare-card current">
+        <div class="compare-card-header">
+          <span class="compare-card-title">${escapeHtml(currentCode)} - ${currentRule ? escapeHtml(currentRule.name) : ''}</span>
+          <span class="compare-tag">当前规则</span>
+        </div>
+        <div class="compare-section">
+          <div class="compare-label">💡 操作建议</div>
+          <div class="compare-advice">${escapeHtml(currentAdvice)}</div>
+        </div>
+        <div class="compare-section">
+          <div class="compare-label">⚠️ 如果这样做会怎样</div>
+          <div class="compare-whatif">${escapeHtml(currentWhatIf)}</div>
+        </div>
+      </div>
+`;
+
+      compareResults.forEach(result => {
+        html += `
+      <div class="compare-card">
+        <div class="compare-card-header">
+          <span class="compare-card-title">${escapeHtml(result.code)} - ${escapeHtml(result.name)}</span>
+        </div>
+        <div class="compare-section">
+          <div class="compare-label">💡 操作建议</div>
+          <div class="compare-advice">${escapeHtml(result.translation.operation_advice)}</div>
+        </div>
+        <div class="compare-section">
+          <div class="compare-label">⚠️ 如果这样做会怎样</div>
+          <div class="compare-whatif">${escapeHtml(result.translation.what_if_explanation)}</div>
+        </div>
+      </div>
+`;
+      });
+
+      html += `
+    </div>
+  </div>
+</body>
+</html>`;
+
+      compareWindow.document.write(html);
+      compareWindow.document.close();
+
+      closeCompareModal();
+    }
+
+    // 点击外部关闭弹窗
+    document.addEventListener('click', (e) => {
+      const modal = document.getElementById('compareModal');
+      if (modal && e.target === modal) {
+        closeCompareModal();
+      }
+    });
+  </script>
+</body>
+</html>

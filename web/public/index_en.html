@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Medical Insurance Rule Translation - Search</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <div class="container">
+      <h1>🏥 Medical Insurance Rule Translation System</h1>
+      <p>Translate medical insurance audit rules into actionable doctor advice</p>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="main-layout">
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+          <h3>📂 Rule Categories</h3>
+          <button class="btn btn-small btn-secondary" id="collapseAllBtn">Collapse All</button>
+        </div>
+        <div class="department-tree" id="departmentTree">
+          <div class="loading">Loading departments...</div>
+        </div>
+      </aside>
+
+      <section class="search-section">
+        <form class="search-form" id="searchForm">
+          <div class="search-group">
+            <label for="keywordInput">Search Keywords</label>
+            <input type="text" id="keywordInput" placeholder="Enter department, diagnosis, or drug keywords...">
+          </div>
+          <div class="search-group">
+            <label for="departmentSelect">Department Filter</label>
+            <select id="departmentSelect">
+              <option value="">All Departments</option>
+            </select>
+          </div>
+          <button type="submit" class="btn" id="searchBtn">Search</button>
+          <button type="button" class="btn btn-secondary" id="clearBtn">Clear</button>
+        </form>
+      </section>
+    </div>
+
+    <section class="results-section">
+      <div class="results-header">
+        <h2>Search Results</h2>
+        <span class="results-count" id="resultsCount"></span>
+      </div>
+
+      <div id="resultsContainer">
+        <div class="empty-state">
+          <div class="empty-state-icon">🔍</div>
+          <p>Enter keywords to search medical insurance rules</p>
+        </div>
+      </div>
+
+      <div class="pagination" id="pagination" style="display: none;">
+        <button id="prevBtn" disabled>Previous</button>
+        <span id="pageInfo"></span>
+        <button id="nextBtn" disabled>Next</button>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const API_BASE = 'http://localhost:8000';
+    const PAGE_SIZE = 20;
+    let currentPage = 1;
+    let totalRules = 0;
+    let currentDepartment = '';
+    let departmentData = {};
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      await loadDepartments();
+      await loadDepartmentTree();
+    });
+
+    async function loadDepartments() {
+      try {
+        const response = await fetch(`${API_BASE}/api/departments`);
+        if (!response.ok) throw new Error('Failed to load departments');
+
+        const data = await response.json();
+        const departments = data.departments || [];
+
+        const select = document.getElementById('departmentSelect');
+        departments.forEach(dept => {
+          const option = document.createElement('option');
+          option.value = dept;
+          option.textContent = dept;
+          select.appendChild(option);
+        });
+      } catch (error) {
+        console.error('Failed to load departments:', error);
+      }
+    }
+
+    async function loadDepartmentTree() {
+      try {
+        const response = await fetch(`${API_BASE}/api/departments`);
+        if (!response.ok) throw new Error('Failed to load departments');
+
+        const data = await response.json();
+        const departments = data.departments || [];
+
+        const treeContainer = document.getElementById('departmentTree');
+        treeContainer.innerHTML = '<div class="loading">Loading departments...</div>';
+
+        const promises = departments.map(async (dept) => {
+          try {
+            const searchResponse = await fetch(`${API_BASE}/api/rules/search?q=&department=${encodeURIComponent(dept)}`);
+            if (searchResponse.ok) {
+              const searchData = await searchResponse.json();
+              return { name: dept, count: searchData.results ? searchData.results.length : 0 };
+            }
+          } catch (e) {}
+          return { name: dept, count: 0 };
+        });
+
+        const results = await Promise.all(promises);
+        departmentData = {};
+        results.forEach(r => { departmentData[r.name] = r.count; });
+
+        renderDepartmentTree(results);
+
+      } catch (error) {
+        console.error('Failed to load department tree:', error);
+        document.getElementById('departmentTree').innerHTML = '<div class="empty-state"><p>Load failed</p></div>';
+      }
+    }
+
+    function renderDepartmentTree(departments) {
+      const treeContainer = document.getElementById('departmentTree');
+      let html = '';
+
+      departments.forEach(dept => {
+        html += `
+          <div class="tree-item" data-department="${escapeHtml(dept.name)}">
+            <div class="tree-item-header" onclick="toggleDepartment('${escapeJs(dept.name)}')">
+              <span class="tree-arrow" id="arrow-${escapeJs(dept.name)}">▶</span>
+              <span class="tree-label">${escapeHtml(dept.name)}</span>
+              <span class="tree-count">(${dept.count})</span>
+            </div>
+            <div class="tree-item-content" id="content-${escapeJs(dept.name)}" style="display: none;">
+              <div class="tree-loading">Loading...</div>
+            </div>
+          </div>
+        `;
+      });
+
+      treeContainer.innerHTML = html;
+    }
+
+    async function toggleDepartment(deptName) {
+      const contentDiv = document.getElementById(`content-${escapeJs(deptName)}`);
+      const arrowSpan = document.getElementById(`arrow-${escapeJs(deptName)}`);
+      const isExpanded = contentDiv.style.display !== 'none';
+
+      if (isExpanded) {
+        contentDiv.style.display = 'none';
+        arrowSpan.textContent = '▶';
+      } else {
+        arrowSpan.textContent = '▼';
+        contentDiv.style.display = 'block';
+
+        if (contentDiv.querySelector('.tree-rule-list') === null) {
+          contentDiv.innerHTML = '<div class="tree-loading">Loading...</div>';
+          try {
+            const response = await fetch(`${API_BASE}/api/rules/search?q=&department=${encodeURIComponent(deptName)}`);
+            if (response.ok) {
+              const data = await response.json();
+              const rules = data.results || [];
+              renderRuleList(contentDiv, rules);
+            }
+          } catch (error) {
+            contentDiv.innerHTML = '<div class="tree-error">Load failed</div>';
+          }
+        }
+
+        document.getElementById('departmentSelect').value = deptName;
+        currentDepartment = deptName;
+        currentPage = 1;
+        performSearch();
+      }
+    }
+
+    function renderRuleList(container, rules) {
+      if (rules.length === 0) {
+        container.innerHTML = '<div class="tree-empty">No rules in this department</div>';
+        return;
+      }
+
+      let html = '<div class="tree-rule-list">';
+      rules.slice(0, 10).forEach(rule => {
+        html += `
+          <div class="tree-rule-item" onclick="window.location.href='rule_en.html?id=${rule.code}'">
+            <span class="tree-rule-code">${escapeHtml(rule.code)}</span>
+            <span class="tree-rule-name">${escapeHtml(rule.name)}</span>
+          </div>
+        `;
+      });
+      if (rules.length > 10) {
+        html += `<div class="tree-more" onclick="window.location.href='index_en.html?dept=${encodeURIComponent(container.closest('.tree-item').dataset.department)}'">More ${rules.length - 10} rules →</div>`;
+      }
+      html += '</div>';
+      container.innerHTML = html;
+    }
+
+    document.getElementById('collapseAllBtn').addEventListener('click', () => {
+      document.querySelectorAll('.tree-item-content').forEach(el => {
+        el.style.display = 'none';
+      });
+      document.querySelectorAll('.tree-arrow').forEach(el => {
+        el.textContent = '▶';
+      });
+    });
+
+    document.getElementById('searchForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      currentPage = 1;
+      currentDepartment = document.getElementById('departmentSelect').value;
+      await performSearch();
+    });
+
+    document.getElementById('clearBtn').addEventListener('click', () => {
+      document.getElementById('keywordInput').value = '';
+      document.getElementById('departmentSelect').value = '';
+      currentPage = 1;
+      currentDepartment = '';
+      document.getElementById('resultsContainer').innerHTML = `
+        <div class="empty-state">
+          <div class="empty-state-icon">🔍</div>
+          <p>Enter keywords to search medical insurance rules</p>
+        </div>
+      `;
+      document.getElementById('resultsCount').textContent = '';
+      document.getElementById('pagination').style.display = 'none';
+    });
+
+    document.getElementById('prevBtn').addEventListener('click', () => {
+      if (currentPage > 1) {
+        currentPage--;
+        performSearch();
+      }
+    });
+
+    document.getElementById('nextBtn').addEventListener('click', () => {
+      if (currentPage * PAGE_SIZE < totalRules) {
+        currentPage++;
+        performSearch();
+      }
+    });
+
+    async function performSearch() {
+      const keyword = document.getElementById('keywordInput').value.trim();
+      const container = document.getElementById('resultsContainer');
+      const searchBtn = document.getElementById('searchBtn');
+
+      searchBtn.disabled = true;
+      searchBtn.textContent = 'Searching...';
+
+      container.innerHTML = '<div class="loading">Searching...</div>';
+
+      try {
+        let url = `${API_BASE}/api/rules/search?q=${encodeURIComponent(keyword)}`;
+        if (currentDepartment) {
+          url += `&department=${encodeURIComponent(currentDepartment)}`;
+        }
+
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('Search request failed');
+
+        const data = await response.json();
+        const rules = data.results || [];
+
+        totalRules = rules.length;
+        document.getElementById('resultsCount').textContent = `Total: ${totalRules} rules`;
+
+        renderResults(rules);
+        updatePagination();
+
+      } catch (error) {
+        console.error('Search failed:', error);
+        container.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-icon">❌</div>
+            <p>Search failed. Please ensure the backend service is running.</p>
+            <p style="font-size: 12px; margin-top: 10px;">Tip: Ensure Python FastAPI service is running at http://localhost:8000</p>
+          </div>
+        `;
+      } finally {
+        searchBtn.disabled = false;
+        searchBtn.textContent = 'Search';
+      }
+    }
+
+    function renderResults(rules) {
+      const container = document.getElementById('resultsContainer');
+
+      if (rules.length === 0) {
+        container.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-icon">📭</div>
+            <p>No matching rules found</p>
+          </div>
+        `;
+        return;
+      }
+
+      const startIndex = (currentPage - 1) * PAGE_SIZE;
+      const endIndex = startIndex + PAGE_SIZE;
+      const pageRules = rules.slice(startIndex, endIndex);
+
+      let html = '<div class="results-list">';
+
+      pageRules.forEach(rule => {
+        html += `
+          <div class="rule-card" onclick="window.location.href='rule_en.html?id=${rule.code}'">
+            <div class="rule-card-header">
+              <span class="rule-code">${escapeHtml(rule.code)}</span>
+              <span class="rule-department">${escapeHtml(rule.department)}</span>
+            </div>
+            <div class="rule-name">${escapeHtml(rule.name)}</div>
+            <div class="rule-description">${escapeHtml(rule.description || '')}</div>
+            <div class="rule-meta">
+              ${rule.restricted_hospital_level ? `<span>🏥 ${rule.restricted_hospital_level}</span>` : ''}
+              ${rule.max_days ? `<span>📅 Max ${rule.max_days} days</span>` : ''}
+              ${rule.restricted_drug_category ? `<span>💊 ${rule.restricted_drug_category}</span>` : ''}
+            </div>
+          </div>
+        `;
+      });
+
+      html += '</div>';
+      container.innerHTML = html;
+    }
+
+    function updatePagination() {
+      const pagination = document.getElementById('pagination');
+      const totalPages = Math.ceil(totalRules / PAGE_SIZE);
+
+      if (totalPages <= 1) {
+        pagination.style.display = 'none';
+        return;
+      }
+
+      pagination.style.display = 'flex';
+
+      document.getElementById('pageInfo').textContent = `Page ${currentPage} / ${totalPages}`;
+      document.getElementById('prevBtn').disabled = currentPage <= 1;
+      document.getElementById('nextBtn').disabled = currentPage >= totalPages;
+    }
+
+    function escapeHtml(text) {
+      if (!text) return '';
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+
+    function escapeJs(text) {
+      if (!text) return '';
+      return text
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/"/g, '\\"')
+        .replace(/\n/g, '\\n')
+        .replace(/\r/g, '\\r');
+    }
+  </script>
+</body>
+</html>
